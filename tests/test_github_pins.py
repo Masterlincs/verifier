@@ -340,6 +340,13 @@ class VerifyPinTests(Base):
             self.run_verify(['nanoda'], [(done + overflow, 'exit-code'), (done + ACCEPT, 'success')])
         self.assertEqual(self.stacks, ['256'], 'the first attempt took 30000 s, more than the deadline leaves')
 
+    def test_dft_starts_nanoda_at_2_threads(self):
+        # Task bfb78433 (run 46169957487, verifier#208 rerun): nanoda peaked at 13.86 GB without page cache (92%)
+        # from 4 threads and at 9.46 GB (63%) from 2 threads, 122 vs 134 min.
+        profiles = json.loads((Path(__file__).resolve().parents[1] / 'profiles/direct.json').read_text())
+        self.assertEqual(profiles['dft']['nanoda_threads_start'], 2)
+        self.assertEqual(v.first_nanoda_threads({'profile': profiles['dft']}), 2)
+
     def test_the_profile_can_start_nanoda_at_fewer_threads_and_a_bad_value_starts_at_4(self):
         done = 'VERIFIER source chain 0: exit=0 seconds=9.000\n'
         for value in [None, 0, 3, 5, '1', True, 1.0]:

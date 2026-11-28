@@ -113,6 +113,8 @@ It is an operation-count theorem, not a bit-complexity claim.
   wall time of the killed attempt: each attempt repeats the export and the Lean replay, and a retry that cannot end would
   hold the queue lease to the deadline. A submission cannot set the count. The profile key `nanoda_threads_start`
   (4, 2 or 1, a reviewed file) starts lower, for a maintainer smoke run or a board whose nanoda keeps being killed.
+  `dft` starts at 2 (task bfb78433): on the verifier#208 proof, a test_only rerun (run 46169957487) peaked at 13.86 GB
+  without page cache (92% of the cap) from 4 threads and at 9.46 GB (63%) from 2 threads; nanoda took 122 and 134 min.
   `nanoda.attempts` records `nanoda_threads` of each attempt; the receipt has the last as `nanoda_threads`. A nanoda unit that
   dies of memory or time is still incomplete, which never stops Lean Verified. The pins of `anthropic-tools.json` and
   `tools-v4.33.0-rc2.json` (3SUM, prime gaps, APSP, average sensitivity) write no `num_threads`, so nanoda already runs
