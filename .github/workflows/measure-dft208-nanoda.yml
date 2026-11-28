@@ -1,0 +1,120 @@
+name: Measure DFT nanoda memory on verifier#208 (branch only)
+# Task bfb78433 (Lead 2026-11-28): verifier#208 (josephbebel/exact-dft-submission 685df2e1, the largest DFT proof)
+# peaked at 13.05 GB without page cache in nanoda (87% of the cap), with 1.48 GB swap, in run 45048554930 (verifier
+# e93bb7dd, before the nanoda back-off 4bb016ee). This reruns the same fixed request (measure/dft208-request.json,
+# test_only) on current main, in the split jobs of submission-check.yml, twice in parallel: nanoda starting at 4 threads
+# (the current default) and at 2 threads (profile key nanoda_threads_start, set in this job's checkout only).
+# It posts nothing, reads no secret, and never runs on main.
+on:
+  push:
+    branches: [measure/bfb78433-dft208]
+permissions: {}
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        threads: [4, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    env:
+      BOS_REQUEST_PATH: measure/dft208-request.json
+      BOS_SPLIT: 'true'
+    outputs:
+      build_sha256_4: ${{ steps.out.outputs.build_sha256_4 }}
+      build_record_sha256_4: ${{ steps.out.outputs.build_record_sha256_4 }}
+      build_sha256_2: ${{ steps.out.outputs.build_sha256_2 }}
+      build_record_sha256_2: ${{ steps.out.outputs.build_record_sha256_2 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - env:
+          THREADS: ${{ matrix.threads }}
+        run: python3 measure/set-threads.py
+      - id: prepare
+        run: python3 scripts/verifier.py prepare
+      - timeout-minutes: 45
+        run: python3 scripts/verifier.py setup
+      - run: python3 scripts/verifier.py build
+      - id: pack
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 scripts/verifier.py pack
+      - id: out
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
+        env:
+          THREADS: ${{ matrix.threads }}
+          BUILD_SHA256: ${{ steps.pack.outputs.build_sha256 }}
+          BUILD_RECORD_SHA256: ${{ steps.pack.outputs.build_record_sha256 }}
+        run: |
+          echo "build_sha256_${THREADS}=${BUILD_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "build_record_sha256_${THREADS}=${BUILD_RECORD_SHA256}" >> "$GITHUB_OUTPUT"
+      - if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verifier-build-${{ github.run_id }}-${{ github.run_attempt }}-t${{ matrix.threads }}
+          path: build-artifact/
+          if-no-files-found: error
+          retention-days: 1
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dft208-build-${{ github.run_id }}-${{ github.run_attempt }}-t${{ matrix.threads }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 90
+  verify:
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        threads: [4, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    env:
+      BOS_REQUEST_PATH: measure/dft208-request.json
+      BOS_SPLIT: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - env:
+          THREADS: ${{ matrix.threads }}
+        run: python3 measure/set-threads.py
+      - run: python3 scripts/verifier.py prepare
+      - timeout-minutes: 45
+        run: python3 scripts/verifier.py setup
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verifier-build-${{ github.run_id }}-${{ github.run_attempt }}-t${{ matrix.threads }}
+          path: build-artifact
+      - env:
+          BOS_BUILD_RESULT: ${{ needs.build.result }}
+          BOS_BUILD_SHA256: ${{ matrix.threads == 4 && needs.build.outputs.build_sha256_4 || needs.build.outputs.build_sha256_2 }}
+          BOS_BUILD_RECORD_SHA256: ${{ matrix.threads == 4 && needs.build.outputs.build_record_sha256_4 || needs.build.outputs.build_record_sha256_2 }}
+        run: python3 scripts/verifier.py unpack
+      - run: python3 scripts/verifier.py verify_lean
+      - if: always()
+        env:
+          BOS_RECEIPT_STAGE: lean
+        run: python3 scripts/verifier.py finalize
+      - continue-on-error: true
+        run: python3 scripts/verifier.py verify_nanoda
+      - if: always()
+        env:
+          BOS_RECEIPT_STAGE: final
+        run: python3 scripts/verifier.py finalize
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dft208-verify-${{ github.run_id }}-${{ github.run_attempt }}-t${{ matrix.threads }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 90
