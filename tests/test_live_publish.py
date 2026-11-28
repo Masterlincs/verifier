@@ -99,4 +99,51 @@ class EarlyPublicationTests(unittest.TestCase):
         ]):
             self.assertTrue(live.issue_final_available({'id':123,'run_attempt':1},42))
 
+class WatcherTests(unittest.TestCase):
+    """live_publish.watch(): which items it waits for, and its deadline."""
+    def run_watch(self,selected,status='in_progress',clock=None):
+        files={f'{n}.json':json.dumps(item).encode() for n,item in selected.items()}
+        inputs={'id':1,'name':'direct-requests-123-1'}
+        polls=[]
+        def api(path,data=None):
+            self.assertIsNone(data)
+            if path=='actions/runs/123':
+                polls.append(path);return {'id':123,'run_attempt':1,'status':status}
+            if path=='actions/runs/123/artifacts?per_page=100':return {'artifacts':[inputs]}
+            self.fail('Unexpected API call: '+path)
+        with tempfile.TemporaryDirectory() as tmp:
+            event=Path(tmp)/'event.json'
+            event.write_text(json.dumps({'action':'in_progress','workflow_run':{'id':123,'run_attempt':1}}))
+            with patch.dict(os.environ,GITHUB_EVENT_PATH=str(event)),patch.object(live.p,'api',side_effect=api),\
+                 patch.object(live.p,'validate_run_identity'),patch.object(live,'archive',return_value=files),\
+                 patch.object(live.time,'sleep'),patch.object(live.time,'monotonic',side_effect=clock or [0]+[1]*50):
+                live.watch()
+        return polls
+
+    def submission(self,problem):
+        from test_submissions import SubmissionTests
+        item=SubmissionTests().selected();item['submission']=dict(item['submission'],problem=problem)
+        return item
+
+    def test_chain_issue_is_not_waited_for(self):
+        self.assertEqual(s.runner({'problem':'catalan'}),'github-chain')
+        self.assertTrue(live.no_checkpoint(self.submission('catalan')))
+        # Only a chain issue: the watcher ends after one poll.
+        self.assertEqual(len(self.run_watch({207:self.submission('catalan')})),1)
+
+    def test_pr_and_unknown_items_are_waited_for(self):
+        pr=self.submission('catalan');pr['pr_number']=7
+        self.assertFalse(live.no_checkpoint(pr))
+        self.assertFalse(live.no_checkpoint(self.submission('no-such-problem')))
+        self.assertFalse(live.no_checkpoint({}))
+        self.assertFalse(live.no_checkpoint(self.submission('dft')))
+
+    def test_deadline_ends_without_error(self):
+        # A non-chain issue with no checkpoint: one poll per minute of the fake clock until the 330-minute deadline, then it returns.
+        polls=self.run_watch({208:self.submission('dft')},clock=[0]+[60*k for k in range(1,400)])
+        self.assertEqual(len(polls),329)
+
+    def test_completed_run_ends_watch(self):
+        self.assertEqual(len(self.run_watch({208:self.submission('dft')},status='completed')),1)
+
 if __name__=='__main__':unittest.main()

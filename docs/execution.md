@@ -418,7 +418,9 @@ axioms); the control and m1-m5 were refused at the axiom audit on `sorryAx`
 
 - The Lean checkpoint watcher (`live_publish.watch`, 330 minutes) cannot see the
   Lean checkpoint of a split run, which comes about 6-7 hours after the start.
-  So only the final report posts.
+  So only the final report posts. At its deadline the watcher ends without an
+  error (task 66e344fc). It does not wait for an issue on a check chain: a chain
+  uploads no Lean checkpoint, so only the final report posts for it too.
 - The queue lease is held for the whole split run: `queue_lease.acquire` has no
   time limit, and the run takes up to about 2 x 350 minutes.
 - Nanoda can end incomplete (time or memory limit); that does not prevent Lean

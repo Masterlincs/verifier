@@ -36,6 +36,17 @@ def issue_final_available(run, number):
             return True
 
 
+def no_checkpoint(item):
+    """True for an issue on a check chain (runner github-chain): a chain uploads no Lean checkpoint
+    (submission-check.yml), so the watcher must not wait for one. The final report posts its result."""
+    if 'pr_number' in item:
+        return False
+    try:
+        return s.runner(item['submission']) == 'github-chain'
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def publish_issue(run, artifact):
     files=archive(artifact)
     selected=json.loads(files['selected-request.json'])
@@ -76,7 +87,7 @@ def publish_issue(run, artifact):
 def watch():
     event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
     run_id=event['workflow_run']['id'];attempt=event['workflow_run']['run_attempt']
-    seen=set();expected=None;silent=set();deadline=time.monotonic()+330*60
+    seen=set();done=set();expected=None;silent=set();unwatched=set();deadline=time.monotonic()+330*60
     while time.monotonic()<deadline:
         run=p.api(f'actions/runs/{run_id}')
         p.validate_run_identity(run,allow_running=True)
@@ -93,23 +104,26 @@ def watch():
                 expected={int(k[:-5]) for k in selected}
                 # A silent maintainer smoke gets no checkpoint comment and no review label.
                 silent={int(k[:-5]) for k,raw in selected.items() if __import__('smoke').silent(json.loads(raw))}
+                unwatched={int(k[:-5]) for k,raw in selected.items() if no_checkpoint(json.loads(raw))}
         for artifact in artifacts:
             match=re.fullmatch(rf'(pr-verification|verifier-receipt-and-logs)-{run_id}-{attempt}-([1-9][0-9]*)-lean',artifact['name'])
             if not match or artifact.get('expired') or artifact['id'] in seen:continue
             if expected is None or int(match[2]) not in expected:raise ValueError('Checkpoint outside selected batch')
             if int(match[2]) in silent:
-                seen.add(artifact['id']);continue
+                seen.add(artifact['id']);done.add(int(match[2]));continue
             try:
                 if match[1]=='pr-verification':p.publish_pr(artifact,stage='lean')
                 else:publish_issue(run,artifact)
             except (ValueError, KeyError) as exc:
                 print('Checkpoint requires review:', type(exc).__name__, flush=True)
                 p.label_review(int(match[2]),f'{run_id} {attempt}')
-            seen.add(artifact['id'])
-        if run['status']=='completed' or (expected is not None and len(seen)==len(expected)):
+            seen.add(artifact['id']);done.add(int(match[2]))
+        if run['status']=='completed' or (expected is not None and expected-unwatched<=done):
             return
         time.sleep(20)
-    raise TimeoutError('Lean publication watcher deadline exceeded')
+    # Not a failure: a checkpoint after 330 minutes cannot post, and the final report of the
+    # completed event posts the result (docs/execution.md, Known limits).
+    print('Lean checkpoint watcher deadline: the final report posts the result', flush=True)
 
 
 if __name__=='__main__':
